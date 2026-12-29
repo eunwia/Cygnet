@@ -9,6 +9,11 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@blocknote/core": "^0.59.0",
+    "@blocknote/mantine": "^0.59.0",
+    "@blocknote/react": "^0.59.0",
+    "@mantine/core": "^9.9.3",
+    "@mantine/hooks": "^9.9.3",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.121.0",
     "lucide-react": "^1.96.0",
