@@ -1,8 +1,9 @@
-import { CalendarDays } from "lucide-react";
 import { getAuthenticatedContext } from "@/lib/auth";
+import { createClient } from "@/lib/supabase/server";
 import { AppShell } from "@/components/AppShell";
-import { PlaceholderScreen } from "@/components/PlaceholderScreen";
+import { ScheduleClient } from "@/components/ScheduleClient";
 import { SupabaseSetupCard } from "@/components/SupabaseSetupCard";
+import type { Birthday, ScheduleItem } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -12,6 +13,20 @@ export default async function SchedulePage() {
     return <SupabaseSetupCard />;
   }
 
+  const supabase = await createClient();
+  const [{ data: itemsData }, { data: birthdaysData }] = await Promise.all([
+    supabase
+      .from("items")
+      .select(
+        "id, user_id, workspace_id, kind, title, notes, due_date, starts_at, ends_at, done, created_at"
+      )
+      .order("created_at", { ascending: true }),
+    supabase
+      .from("birthdays")
+      .select("id, user_id, name, birth_date, notes")
+      .order("name", { ascending: true }),
+  ]);
+
   return (
     <AppShell
       title="Schedule"
@@ -19,11 +34,11 @@ export default async function SchedulePage() {
       aal={ctx.aal}
       workspaces={ctx.workspaces}
     >
-      <PlaceholderScreen
-        title="Schedule"
-        description="Tasks, calendar events, and birthdays will appear here once built."
-        stageLabel="Coming soon"
-        icon={<CalendarDays className="h-5 w-5" strokeWidth={1.6} />}
+      <ScheduleClient
+        userId={ctx.userId}
+        initialItems={(itemsData as ScheduleItem[] | null) ?? []}
+        initialBirthdays={(birthdaysData as Birthday[] | null) ?? []}
+        workspaces={ctx.workspaces}
       />
     </AppShell>
   );

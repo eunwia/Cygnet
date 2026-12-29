@@ -22,6 +22,43 @@ export interface PageRecord {
   updated_at: string;
 }
 
+export interface ScheduleItem {
+  id: string;
+  user_id: string;
+  workspace_id: string | null;
+  kind: "task" | "event";
+  title: string;
+  notes: string | null;
+  due_date: string | null;
+  starts_at: string | null;
+  ends_at: string | null;
+  done: boolean;
+  created_at: string;
+}
+
+export interface Birthday {
+  id: string;
+  user_id: string;
+  name: string;
+  birth_date: string;
+  notes: string | null;
+}
+
+export interface Habit {
+  id: string;
+  user_id: string;
+  name: string;
+  emoji: string | null;
+  archived: boolean;
+  created_at: string;
+}
+
+export interface HabitLog {
+  habit_id: string;
+  user_id: string;
+  done_on: string;
+}
+
 export const PASTEL_COLORS: { label: string; hex: string }[] = [
   { label: "Peach", hex: "#F2CDB4" },
   { label: "Sage", hex: "#D5E3BF" },
