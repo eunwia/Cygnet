@@ -15,6 +15,12 @@ import "@blocknote/core/fonts/inter.css";
 import "@blocknote/mantine/style.css";
 import { AlertCircle, Check, Loader2, RefreshCw } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import {
+  readDraft,
+  registerPendingSaveHandler,
+  removeDraft,
+  saveDraft,
+} from "@/lib/drafts";
 import type { PageRecord } from "@/lib/types";
 
 const STORAGE_PREFIX = "cygnet-img://";
@@ -36,22 +42,6 @@ interface PageEditorProps {
 
 type SaveStatus = "saved" | "saving" | "unsaved" | "error";
 
-function readLocalDraft(
-  pageId: string
-): { title: string; content: unknown[] } | null {
-  try {
-    const raw = localStorage.getItem(`cygnet-draft-${pageId}`);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { title?: string; content?: unknown[] };
-    if (typeof parsed.title === "string" && Array.isArray(parsed.content)) {
-      return { title: parsed.title, content: parsed.content };
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
 export function PageEditor({ page, userId, onPageSaved }: PageEditorProps) {
   const dark = useSyncExternalStore(
     subscribeToDarkMode,
@@ -59,7 +49,7 @@ export function PageEditor({ page, userId, onPageSaved }: PageEditorProps) {
     () => false
   );
 
-  const initialDraft = useMemo(() => readLocalDraft(page.id), [page.id]);
+  const initialDraft = useMemo(() => readDraft(page.id), [page.id]);
 
   const [title, setTitle] = useState(initialDraft?.title ?? page.title);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>(
@@ -71,6 +61,7 @@ export function PageEditor({ page, userId, onPageSaved }: PageEditorProps) {
   const latestContentRef = useRef<unknown[]>(
     initialDraft?.content ?? (Array.isArray(page.content) ? page.content : [])
   );
+  const dirtyRef = useRef(Boolean(initialDraft));
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isMountedRef = useRef(true);
 
@@ -132,7 +123,7 @@ export function PageEditor({ page, userId, onPageSaved }: PageEditorProps) {
     resolveFileUrl,
   });
 
-  const persistNow = useCallback(async () => {
+  const persistNow = useCallback(async (): Promise<boolean> => {
     if (timerRef.current) {
       clearTimeout(timerRef.current);
       timerRef.current = null;
@@ -161,40 +152,41 @@ export function PageEditor({ page, userId, onPageSaved }: PageEditorProps) {
           setSaveStatus("error");
           setSaveError(error.message || "Save failed.");
         }
-        return;
+        return false;
       }
 
-      try {
-        localStorage.removeItem(`cygnet-draft-${page.id}`);
-      } catch {
-        // Ignore storage errors
-      }
+      dirtyRef.current = false;
+      removeDraft(page.id);
 
       if (isMountedRef.current) {
         setSaveStatus("saved");
         onPageSaved(page.id, titleToSave, contentToSave);
       }
+      return true;
     } catch {
       if (isMountedRef.current) {
         setSaveStatus("error");
         setSaveError("Network error while saving.");
       }
+      return false;
     }
   }, [onPageSaved, page.id]);
+
+  // Register flush handler so logout / inactivity logout can save before clearing drafts
+  useEffect(() => {
+    return registerPendingSaveHandler(async () => {
+      if (!dirtyRef.current) return true;
+      return await persistNow();
+    });
+  }, [persistNow]);
 
   const scheduleSave = useCallback(
     (nextTitle: string, nextContent: unknown[]) => {
       latestTitleRef.current = nextTitle;
       latestContentRef.current = nextContent;
+      dirtyRef.current = true;
 
-      try {
-        localStorage.setItem(
-          `cygnet-draft-${page.id}`,
-          JSON.stringify({ title: nextTitle, content: nextContent })
-        );
-      } catch {
-        // Ignore storage quota errors
-      }
+      saveDraft(page.id, nextTitle, nextContent);
 
       setSaveStatus("unsaved");
       setSaveError("");

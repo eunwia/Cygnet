@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
+import { clearAllDrafts, flushPendingSaves } from "@/lib/drafts";
 
 const INACTIVITY_LIMIT_MS = 30 * 60 * 1000; // 30 minutes
 const CHECK_INTERVAL_MS = 15 * 1000; // check every 15s
@@ -50,6 +51,8 @@ export function InactivityGuard({ children }: { children: React.ReactNode }) {
 
       if (Date.now() - lastActivity >= INACTIVITY_LIMIT_MS) {
         loggingOutRef.current = true;
+        await flushPendingSaves().catch(() => false);
+        clearAllDrafts();
         await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
         router.replace("/login?reason=timeout");
         router.refresh();
