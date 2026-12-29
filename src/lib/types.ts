@@ -16,10 +16,56 @@ export interface PageRecord {
   kind: "page" | "database";
   title: string;
   content: unknown[];
+  db_schema?: DatabaseSchema;
   position: number;
   trashed_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export type DbColumnType = "text" | "number" | "select" | "date" | "checkbox";
+
+export interface DbColumn {
+  id: string;
+  name: string;
+  type: DbColumnType;
+  options?: string[];
+}
+
+export type DbViewType = "table" | "board" | "calendar";
+
+export interface DatabaseSchema {
+  columns?: DbColumn[];
+  activeView?: DbViewType;
+  groupByColumnId?: string;
+  dateColumnId?: string;
+}
+
+export interface DatabaseRow {
+  id: string;
+  user_id: string;
+  database_id: string;
+  properties: Record<string, string | number | boolean | null>;
+  position: number;
+  trashed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Reflection {
+  id: string;
+  user_id: string;
+  entry_date: string;
+  mood: string | null;
+  prompt: string | null;
+  body: string;
+  created_at: string;
+}
+
+export interface UserProfile {
+  user_id: string;
+  display_name: string | null;
+  theme: "light" | "dark";
 }
 
 export interface ScheduleItem {

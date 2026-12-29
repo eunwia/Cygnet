@@ -16,6 +16,7 @@ import {
   Pencil,
   Plus,
   RotateCcw,
+  Table2,
   Trash2,
   X,
 } from "lucide-react";
@@ -25,7 +26,8 @@ import {
   partitionPages,
   type PageTreeNode,
 } from "@/lib/pages";
-import type { PageRecord, Workspace } from "@/lib/types";
+import type { DatabaseSchema, PageRecord, Workspace } from "@/lib/types";
+import { DatabaseView } from "@/components/DatabaseView";
 
 const PageEditor = dynamic(
   () => import("@/components/PageEditor").then((m) => m.PageEditor),
@@ -43,12 +45,14 @@ interface WorkspaceClientProps {
   workspace: Workspace;
   userId: string;
   initialPages: PageRecord[];
+  initialSelectedId?: string;
 }
 
 export function WorkspaceClient({
   workspace,
   userId,
   initialPages,
+  initialSelectedId,
 }: WorkspaceClientProps) {
   const [pages, setPages] = useState<PageRecord[]>(initialPages);
   const { activePages, trashedPages } = useMemo(
@@ -57,9 +61,15 @@ export function WorkspaceClient({
   );
   const tree = useMemo(() => buildPageTree(activePages), [activePages]);
 
-  const [selectedId, setSelectedId] = useState<string | null>(
-    () => tree[0]?.page.id ?? activePages[0]?.id ?? null
-  );
+  const [selectedId, setSelectedId] = useState<string | null>(() => {
+    if (
+      initialSelectedId &&
+      activePages.some((p) => p.id === initialSelectedId)
+    ) {
+      return initialSelectedId;
+    }
+    return tree[0]?.page.id ?? activePages[0]?.id ?? null;
+  });
   const [expandedIds, setExpandedIds] = useState<Set<string>>(
     () => new Set(activePages.map((p) => p.id))
   );
@@ -90,7 +100,10 @@ export function WorkspaceClient({
     });
   };
 
-  async function handleCreatePage(parentId: string | null = null) {
+  async function handleCreatePage(
+    parentId: string | null = null,
+    kind: "page" | "database" = "page"
+  ) {
     setError("");
     const siblings = activePages.filter(
       (p) => (p.parent_id ?? null) === parentId
@@ -105,13 +118,14 @@ export function WorkspaceClient({
           user_id: userId,
           workspace_id: workspace.id,
           parent_id: parentId,
-          kind: "page",
-          title: "Untitled",
+          kind,
+          title: kind === "database" ? "Untitled Database" : "Untitled",
           content: [],
+          db_schema: kind === "database" ? {} : {},
           position: maxPos + 1,
         })
         .select(
-          "id, user_id, workspace_id, parent_id, kind, title, content, position, trashed_at, created_at, updated_at"
+          "id, user_id, workspace_id, parent_id, kind, title, content, db_schema, position, trashed_at, created_at, updated_at"
         )
         .single();
 
@@ -398,6 +412,17 @@ export function WorkspaceClient({
     []
   );
 
+  const handleDatabaseUpdated = useCallback(
+    (pageId: string, title: string, dbSchema: DatabaseSchema) => {
+      setPages((prev) =>
+        prev.map((p) =>
+          p.id === pageId ? { ...p, title, db_schema: dbSchema } : p
+        )
+      );
+    },
+    []
+  );
+
   function renderTreeNodes(
     nodes: PageTreeNode[],
     depth: number = 0
@@ -451,7 +476,7 @@ export function WorkspaceClient({
                 />
               </form>
             ) : (
-              <button
+                <button
                 type="button"
                 onClick={() => {
                   setSelectedId(page.id);
@@ -460,7 +485,11 @@ export function WorkspaceClient({
                 }}
                 className="flex-1 min-w-0 flex items-center gap-1.5 text-left truncate cursor-pointer"
               >
-                <FileText className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} />
+                {page.kind === "database" ? (
+                  <Table2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} />
+                ) : (
+                  <FileText className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} />
+                )}
                 <span className="truncate text-xs">{page.title || "Untitled"}</span>
               </button>
             )}
@@ -580,16 +609,28 @@ export function WorkspaceClient({
             {workspace.name}
           </span>
         </div>
-        <button
-          type="button"
-          onClick={() => void handleCreatePage(null)}
-          title="New page"
-          aria-label="New page"
-          className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] text-[var(--accent-text)] px-2.5 py-1 text-xs font-medium hover:opacity-90 cursor-pointer shrink-0"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          New
-        </button>
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => void handleCreatePage(null, "page")}
+            title="New page"
+            aria-label="New page"
+            className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] text-[var(--accent-text)] px-2 py-1 text-xs font-medium hover:opacity-90 cursor-pointer"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Page
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleCreatePage(null, "database")}
+            title="New database"
+            aria-label="New database"
+            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-xs font-medium hover:bg-[var(--card-muted)] cursor-pointer"
+          >
+            <Table2 className="h-3.5 w-3.5" />
+            DB
+          </button>
+        </div>
       </div>
 
       <div className="flex-1 overflow-y-auto space-y-0.5 pr-0.5">
@@ -759,12 +800,21 @@ export function WorkspaceClient({
               )}
             </div>
           ) : selectedPage ? (
-            <PageEditor
-              key={selectedPage.id}
-              page={selectedPage}
-              userId={userId}
-              onPageSaved={handlePageSaved}
-            />
+            selectedPage.kind === "database" ? (
+              <DatabaseView
+                key={selectedPage.id}
+                database={selectedPage}
+                userId={userId}
+                onDatabaseUpdated={handleDatabaseUpdated}
+              />
+            ) : (
+              <PageEditor
+                key={selectedPage.id}
+                page={selectedPage}
+                userId={userId}
+                onPageSaved={handlePageSaved}
+              />
+            )
           ) : (
             <div className="py-16 text-center space-y-3">
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-[var(--border)] bg-[var(--header)]">

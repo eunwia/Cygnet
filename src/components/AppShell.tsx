@@ -12,6 +12,7 @@ import {
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
+  Search,
   Settings,
   ShieldCheck,
   X,
@@ -32,6 +33,7 @@ interface AppShellProps {
 
 const NAV_ITEMS = [
   { href: "/", label: "Home", icon: Home },
+  { href: "/search", label: "Search", icon: Search },
   { href: "/schedule", label: "Schedule", icon: CalendarDays },
   { href: "/workspaces", label: "My Workspaces", icon: FolderKanban },
   { href: "/reflection", label: "Reflection", icon: BookHeart },

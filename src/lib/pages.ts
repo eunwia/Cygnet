@@ -13,7 +13,9 @@ export function partitionPages(allPages: PageRecord[]): {
   activePages: PageRecord[];
   trashedPages: PageRecord[];
 } {
-  const onlyPages = allPages.filter((p) => p.kind === "page");
+  const onlyPages = allPages.filter(
+    (p) => p.kind === "page" || p.kind === "database"
+  );
   const byId = new Map(onlyPages.map((p) => [p.id, p]));
 
   const hasTrashedAncestor = (page: PageRecord): boolean => {

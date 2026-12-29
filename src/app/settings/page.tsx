@@ -1,8 +1,9 @@
-import { Settings } from "lucide-react";
 import { getAuthenticatedContext } from "@/lib/auth";
+import { createClient } from "@/lib/supabase/server";
 import { AppShell } from "@/components/AppShell";
-import { PlaceholderScreen } from "@/components/PlaceholderScreen";
+import { SettingsClient } from "@/components/SettingsClient";
 import { SupabaseSetupCard } from "@/components/SupabaseSetupCard";
+import type { UserProfile } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -12,6 +13,13 @@ export default async function SettingsPage() {
     return <SupabaseSetupCard />;
   }
 
+  const supabase = await createClient();
+  const { data: profileData } = await supabase
+    .from("profiles")
+    .select("user_id, display_name, theme")
+    .eq("user_id", ctx.userId)
+    .maybeSingle();
+
   return (
     <AppShell
       title="Settings"
@@ -19,11 +27,10 @@ export default async function SettingsPage() {
       aal={ctx.aal}
       workspaces={ctx.workspaces}
     >
-      <PlaceholderScreen
-        title="Settings"
-        description="Profile preferences, theme defaults, and security controls will live here."
-        stageLabel="Coming soon"
-        icon={<Settings className="h-5 w-5" strokeWidth={1.6} />}
+      <SettingsClient
+        userId={ctx.userId}
+        userEmail={ctx.userEmail}
+        initialProfile={(profileData as UserProfile | null) ?? null}
       />
     </AppShell>
   );
