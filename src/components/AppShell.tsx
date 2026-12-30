@@ -283,7 +283,11 @@ export function AppShell({
             </div>
           </header>
 
-          <main className="flex-1 w-full max-w-4xl mx-auto px-4 sm:px-6 py-7">
+          <main
+            className={`flex-1 w-full mx-auto px-4 sm:px-6 py-7 ${
+              pathname.startsWith("/workspaces/") ? "max-w-7xl" : "max-w-4xl"
+            }`}
+          >
             {children}
           </main>
         </div>

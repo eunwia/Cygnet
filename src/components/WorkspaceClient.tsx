@@ -1102,7 +1102,7 @@ export function WorkspaceClient({
       )}
 
       {/* Desktop 2-column workspace + editor */}
-      <div className="grid grid-cols-1 lg:grid-cols-[260px_1fr] gap-4 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-[300px_1fr] gap-5 items-start">
         <aside className="hidden lg:block rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 min-h-[540px]">
           {pageTreePanel}
         </aside>
