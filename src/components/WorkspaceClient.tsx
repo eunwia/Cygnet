@@ -27,7 +27,7 @@ import {
   X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import { removeDraft } from "@/lib/drafts";
+import { flushPendingSaves, removeDraft } from "@/lib/drafts";
 import {
   createEncryptedSession,
   isEncryptedPayload,
@@ -134,6 +134,13 @@ export function WorkspaceClient({
   const [showLockPassphrase, setShowLockPassphrase] = useState(false);
   const [lockError, setLockError] = useState("");
   const [locking, setLocking] = useState(false);
+
+  const [removeLockModalPage, setRemoveLockModalPage] =
+    useState<PageRecord | null>(null);
+  const [removeLockPassphrase, setRemoveLockPassphrase] = useState("");
+  const [showRemoveLockPassphrase, setShowRemoveLockPassphrase] =
+    useState(false);
+  const [removeLockError, setRemoveLockError] = useState("");
   const [removingLock, setRemovingLock] = useState(false);
 
   const selectedPage = useMemo(
@@ -644,55 +651,73 @@ export function WorkspaceClient({
     }
   }
 
-  async function handleRemoveLock() {
-    if (!selectedPage || !unlockedSession || removingLock) return;
-    if (unlockedSession.pageId !== selectedPage.id) return;
+  async function handleRemoveLockSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!removeLockModalPage || removingLock) return;
+    if (!removeLockPassphrase) {
+      setRemoveLockError("Enter your passphrase.");
+      return;
+    }
 
     setRemovingLock(true);
-    setError("");
+    setRemoveLockError("");
     try {
-      let plainBlocks = unlockedSession.blocks;
-      if (isEncryptedPayload(selectedPage.content)) {
-        // Decrypt latest saved payload so we don't lose recent edits
-        const ivBytes = Uint8Array.from(atob(selectedPage.content.iv), (c) =>
-          c.charCodeAt(0)
-        );
-        const cipherBytes = Uint8Array.from(
-          atob(selectedPage.content.ciphertext),
-          (c) => c.charCodeAt(0)
-        );
-        const decrypted = await window.crypto.subtle.decrypt(
-          { name: "AES-GCM", iv: ivBytes },
-          unlockedSession.key,
-          cipherBytes
-        );
-        const parsed = JSON.parse(new TextDecoder().decode(decrypted));
-        if (Array.isArray(parsed)) {
-          plainBlocks = parsed;
+      await flushPendingSaves();
+
+      const supabase = createClient();
+      const { data: latestRow, error: fetchError } = await supabase
+        .from("pages")
+        .select("content")
+        .eq("id", removeLockModalPage.id)
+        .single();
+
+      if (fetchError || !latestRow) {
+        setRemoveLockError("Could not load page to verify passphrase.");
+        return;
+      }
+
+      const latestContent = latestRow.content;
+      let plainBlocks: unknown[] = Array.isArray(latestContent)
+        ? latestContent
+        : [];
+
+      if (isEncryptedPayload(latestContent)) {
+        try {
+          const result = await unlockEncryptedPayload(
+            latestContent,
+            removeLockPassphrase
+          );
+          plainBlocks = result.blocks;
+        } catch {
+          setRemoveLockError("Incorrect passphrase.");
+          return;
         }
       }
 
-      const supabase = createClient();
       const { error: updateError } = await supabase
         .from("pages")
         .update({ is_locked: false, content: plainBlocks })
-        .eq("id", selectedPage.id);
+        .eq("id", removeLockModalPage.id);
 
       if (updateError) {
-        setError(updateError.message || "Could not remove page lock.");
+        setRemoveLockError(
+          updateError.message || "Could not remove page lock."
+        );
         return;
       }
 
       setPages((prev) =>
         prev.map((p) =>
-          p.id === selectedPage.id
+          p.id === removeLockModalPage.id
             ? { ...p, is_locked: false, content: plainBlocks }
             : p
         )
       );
       setUnlockedSession(null);
+      setRemoveLockModalPage(null);
+      setRemoveLockPassphrase("");
     } catch {
-      setError("Could not decrypt page to remove lock.");
+      setRemoveLockError("Could not verify passphrase or remove lock.");
     } finally {
       setRemovingLock(false);
     }
@@ -1285,13 +1310,17 @@ export function WorkspaceClient({
                       </button>
                       <button
                         type="button"
-                        disabled={removingLock}
-                        onClick={() => void handleRemoveLock()}
-                        className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--card-muted)] disabled:opacity-50 transition-colors cursor-pointer"
-                        title="Permanently remove encryption lock from this page"
+                        onClick={() => {
+                          setRemoveLockPassphrase("");
+                          setRemoveLockError("");
+                          setShowRemoveLockPassphrase(false);
+                          setRemoveLockModalPage(selectedPage);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--card-muted)] transition-colors cursor-pointer"
+                        title="Verify passphrase and remove encryption lock from this page"
                       >
                         <LockOpen className="h-3 w-3" />
-                        {removingLock ? "Removing..." : "Remove lock"}
+                        Remove lock
                       </button>
                     </>
                   ) : (
@@ -1336,6 +1365,102 @@ export function WorkspaceClient({
           )}
         </section>
       </div>
+
+      {/* Remove Lock Verification Modal */}
+      {removeLockModalPage && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 bg-black/35 backdrop-blur-[1px]"
+            onClick={() => setRemoveLockModalPage(null)}
+            aria-hidden="true"
+          />
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="relative z-10 w-full max-w-sm rounded-2xl border border-[var(--border)] bg-[var(--card)] p-6 shadow-xl space-y-4"
+          >
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--header)] shrink-0">
+                <LockOpen className="h-4 w-4" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-base font-semibold truncate">
+                  Remove lock from &ldquo;{removeLockModalPage.title || "Untitled"}&rdquo;?
+                </h3>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Verify passphrase to continue
+                </p>
+              </div>
+            </div>
+
+            <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+              Re-enter this page&apos;s passphrase to decrypt it and remove the
+              lock. Once removed, its contents will be stored unencrypted.
+            </p>
+
+            <form
+              onSubmit={(e) => void handleRemoveLockSubmit(e)}
+              className="space-y-3"
+            >
+              <div className="relative">
+                <input
+                  type={showRemoveLockPassphrase ? "text" : "password"}
+                  value={removeLockPassphrase}
+                  onChange={(e) => {
+                    setRemoveLockPassphrase(e.target.value);
+                    setRemoveLockError("");
+                  }}
+                  placeholder="Enter current passphrase"
+                  autoFocus
+                  className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] pl-3.5 pr-9 py-2 text-sm outline-none focus:border-[var(--text-muted)]"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    setShowRemoveLockPassphrase((prev) => !prev)
+                  }
+                  aria-label={
+                    showRemoveLockPassphrase
+                      ? "Hide passphrase"
+                      : "Show passphrase"
+                  }
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+                >
+                  {showRemoveLockPassphrase ? (
+                    <EyeOff className="h-4 w-4" />
+                  ) : (
+                    <Eye className="h-4 w-4" />
+                  )}
+                </button>
+              </div>
+
+              {removeLockError && (
+                <p className="text-xs text-[var(--danger)]">
+                  {removeLockError}
+                </p>
+              )}
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setRemoveLockModalPage(null)}
+                  className="rounded-xl border border-[var(--border)] px-4 py-2 text-xs hover:bg-[var(--card-muted)] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={removingLock}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] text-[var(--accent-text)] px-4 py-2 text-xs font-medium hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                >
+                  <LockOpen className="h-3.5 w-3.5" />
+                  {removingLock ? "Verifying..." : "Remove lock"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Lock Page Modal */}
       {lockModalPage && (
