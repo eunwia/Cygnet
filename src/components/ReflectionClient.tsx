@@ -10,7 +10,10 @@ import React, {
 import {
   AlertCircle,
   BookHeart,
+  CalendarDays,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Loader2,
   RefreshCw,
   Sparkles,
@@ -20,7 +23,12 @@ import {
   DRAFT_PREFIX,
   registerPendingSaveHandler,
 } from "@/lib/drafts";
-import { formatReadableDate, getManilaToday } from "@/lib/manila-time";
+import {
+  formatMonthTitle,
+  formatReadableDate,
+  getManilaToday,
+  getMonthGrid,
+} from "@/lib/manila-time";
 import type { Reflection } from "@/lib/types";
 
 const MOODS = [
@@ -85,6 +93,38 @@ export function ReflectionClient({
   const [selectedDate, setSelectedDate] = useState<string>(
     initialDate || today
   );
+  const [calendarMonth, setCalendarMonth] = useState(() => {
+    const d = initialDate || today;
+    return {
+      year: Number(d.slice(0, 4)),
+      month: Number(d.slice(5, 7)),
+    };
+  });
+
+  const monthGrid = useMemo(
+    () => getMonthGrid(calendarMonth.year, calendarMonth.month),
+    [calendarMonth.year, calendarMonth.month]
+  );
+
+  const entryDates = useMemo(() => {
+    const set = new Set<string>();
+    for (const e of entries) {
+      if (e.body.trim() || e.mood || e.prompt) {
+        set.add(e.entry_date);
+      }
+    }
+    return set;
+  }, [entries]);
+
+  function shiftCalendarMonth(delta: -1 | 1) {
+    setCalendarMonth((prev) => {
+      const dt = new Date(Date.UTC(prev.year, prev.month - 1 + delta, 1));
+      return {
+        year: dt.getUTCFullYear(),
+        month: dt.getUTCMonth() + 1,
+      };
+    });
+  }
 
   const existingEntry = useMemo(
     () => entries.find((e) => e.entry_date === selectedDate) ?? null,
@@ -227,10 +267,15 @@ export function ReflectionClient({
   }
 
   async function switchDate(nextDate: string) {
+    if (nextDate === selectedDate) return;
     if (dirtyRef.current) {
       await persistNow();
     }
     setSelectedDate(nextDate);
+    setCalendarMonth({
+      year: Number(nextDate.slice(0, 4)),
+      month: Number(nextDate.slice(5, 7)),
+    });
     const draft = readReflectionDraft(nextDate);
     const entry = entries.find((e) => e.entry_date === nextDate) ?? null;
 
@@ -392,61 +437,156 @@ export function ReflectionClient({
         </div>
       </section>
 
-      {/* Past Entries */}
-      <aside className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 space-y-3">
-        <div className="flex items-center justify-between">
-          <h3 className="text-sm font-semibold">Past Entries</h3>
-          {selectedDate !== today && (
-            <button
-              type="button"
-              onClick={() => void switchDate(today)}
-              className="text-xs underline text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
-            >
-              Jump to today
-            </button>
-          )}
-        </div>
+      {/* Calendar & Past Entries */}
+      <aside className="space-y-4">
+        {/* Calendar Date Picker */}
+        <div className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <CalendarDays className="h-4 w-4 text-[var(--text-muted)] shrink-0" />
+              <h3 className="text-sm font-semibold truncate">
+                {formatMonthTitle(calendarMonth.year, calendarMonth.month)}
+              </h3>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              {(selectedDate !== today ||
+                calendarMonth.year !== Number(today.slice(0, 4)) ||
+                calendarMonth.month !== Number(today.slice(5, 7))) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCalendarMonth({
+                      year: Number(today.slice(0, 4)),
+                      month: Number(today.slice(5, 7)),
+                    });
+                    void switchDate(today);
+                  }}
+                  className="rounded-lg px-2 py-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--card-muted)] transition-colors cursor-pointer"
+                >
+                  Today
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => shiftCalendarMonth(-1)}
+                aria-label="Previous month"
+                className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-1 text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--card-muted)] transition-colors cursor-pointer"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => shiftCalendarMonth(1)}
+                aria-label="Next month"
+                className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-1 text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--card-muted)] transition-colors cursor-pointer"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
 
-        {entries.length === 0 ? (
-          <p className="text-xs text-[var(--text-muted)] py-4 text-center">
-            No reflections yet.
-          </p>
-        ) : (
-          <ul className="space-y-1.5 max-h-[480px] overflow-y-auto pr-0.5">
-            {entries.map((entry) => {
-              const active = entry.entry_date === selectedDate;
+          <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-medium text-[var(--text-muted)]">
+            {["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map((wd) => (
+              <div key={wd} className="py-0.5">
+                {wd}
+              </div>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-7 gap-1">
+            {monthGrid.map(({ date, inMonth }) => {
+              const isSelected = date === selectedDate;
+              const isToday = date === today;
+              const hasEntry = entryDates.has(date);
+              const dayNum = Number(date.slice(8, 10));
+
               return (
-                <li key={entry.id}>
-                  <button
-                    type="button"
-                    onClick={() => void switchDate(entry.entry_date)}
-                    className={`w-full text-left rounded-xl border px-3 py-2.5 transition-colors cursor-pointer ${
-                      active
-                        ? "border-[var(--text)] bg-[var(--header)]"
-                        : "border-[var(--border)] bg-[var(--bg)] hover:bg-[var(--card-muted)]"
+                <button
+                  key={date}
+                  type="button"
+                  onClick={() => void switchDate(date)}
+                  aria-label={formatReadableDate(date)}
+                  title={formatReadableDate(date)}
+                  className={`relative flex flex-col items-center justify-center rounded-lg py-1.5 text-xs transition-colors cursor-pointer ${
+                    isSelected
+                      ? "border border-[var(--text)] bg-[var(--header)] font-semibold"
+                      : isToday
+                        ? "border border-[var(--text-muted)] bg-[var(--bg)] font-medium"
+                        : "border border-transparent hover:bg-[var(--card-muted)]"
+                  } ${!inMonth ? "opacity-40" : ""}`}
+                >
+                  <span>{dayNum}</span>
+                  <span
+                    className={`mt-0.5 h-1 w-1 rounded-full ${
+                      hasEntry
+                        ? isSelected
+                          ? "bg-[var(--text)]"
+                          : "bg-[var(--success)]"
+                        : "bg-transparent"
                     }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-medium">
-                        {formatReadableDate(entry.entry_date)}
-                      </span>
-                      {entry.mood && (
-                        <span className="text-[11px] truncate">
-                          {entry.mood}
-                        </span>
-                      )}
-                    </div>
-                    {entry.body && (
-                      <p className="text-[11px] text-[var(--text-muted)] truncate mt-1">
-                        {entry.body}
-                      </p>
-                    )}
-                  </button>
-                </li>
+                  />
+                </button>
               );
             })}
-          </ul>
-        )}
+          </div>
+        </div>
+
+        {/* Past Entries */}
+        <div className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-semibold">Past Entries</h3>
+            {selectedDate !== today && (
+              <button
+                type="button"
+                onClick={() => void switchDate(today)}
+                className="text-xs underline text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+              >
+                Jump to today
+              </button>
+            )}
+          </div>
+
+          {entries.length === 0 ? (
+            <p className="text-xs text-[var(--text-muted)] py-4 text-center">
+              No reflections yet.
+            </p>
+          ) : (
+            <ul className="space-y-1.5 max-h-[320px] overflow-y-auto pr-0.5">
+              {entries.map((entry) => {
+                const active = entry.entry_date === selectedDate;
+                return (
+                  <li key={entry.id}>
+                    <button
+                      type="button"
+                      onClick={() => void switchDate(entry.entry_date)}
+                      className={`w-full text-left rounded-xl border px-3 py-2.5 transition-colors cursor-pointer ${
+                        active
+                          ? "border-[var(--text)] bg-[var(--header)]"
+                          : "border-[var(--border)] bg-[var(--bg)] hover:bg-[var(--card-muted)]"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium">
+                          {formatReadableDate(entry.entry_date)}
+                        </span>
+                        {entry.mood && (
+                          <span className="text-[11px] truncate">
+                            {entry.mood}
+                          </span>
+                        )}
+                      </div>
+                      {entry.body && (
+                        <p className="text-[11px] text-[var(--text-muted)] truncate mt-1">
+                          {entry.body}
+                        </p>
+                      )}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
       </aside>
     </div>
   );
