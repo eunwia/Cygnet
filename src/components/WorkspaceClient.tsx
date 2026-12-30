@@ -16,6 +16,7 @@ import {
   Pencil,
   Plus,
   RotateCcw,
+  Search,
   Table2,
   Trash2,
   X,
@@ -48,6 +49,18 @@ interface WorkspaceClientProps {
   initialSelectedId?: string;
 }
 
+function extractTextFromJson(val: unknown): string {
+  if (typeof val === "string") return val;
+  if (typeof val === "number" || typeof val === "boolean") return String(val);
+  if (Array.isArray(val)) return val.map(extractTextFromJson).join(" ");
+  if (val && typeof val === "object") {
+    return Object.values(val as Record<string, unknown>)
+      .map(extractTextFromJson)
+      .join(" ");
+  }
+  return "";
+}
+
 export function WorkspaceClient({
   workspace,
   userId,
@@ -75,6 +88,7 @@ export function WorkspaceClient({
   );
   const [mobileTreeOpen, setMobileTreeOpen] = useState(false);
   const [showTrash, setShowTrash] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
   const [error, setError] = useState("");
 
   // Inline rename in tree
@@ -89,6 +103,72 @@ export function WorkspaceClient({
   const selectedPage = useMemo(
     () => activePages.find((p) => p.id === selectedId) ?? null,
     [activePages, selectedId]
+  );
+
+  const pageById = useMemo(
+    () => new Map(activePages.map((p) => [p.id, p])),
+    [activePages]
+  );
+
+  const getParentPath = useCallback(
+    (page: PageRecord): string => {
+      const names: string[] = [];
+      const seen = new Set<string>([page.id]);
+      let currentParentId = page.parent_id;
+      while (currentParentId) {
+        if (seen.has(currentParentId)) break;
+        seen.add(currentParentId);
+        const parent = pageById.get(currentParentId);
+        if (!parent) break;
+        names.unshift(
+          parent.title ||
+            (parent.kind === "database" ? "Untitled Database" : "Untitled")
+        );
+        currentParentId = parent.parent_id;
+      }
+      return names.join(" / ");
+    },
+    [pageById]
+  );
+
+  const trimmedQuery = searchQuery.trim().toLowerCase();
+  const filteredPages = useMemo(() => {
+    if (!trimmedQuery) return [];
+    const titleMatches: PageRecord[] = [];
+    const contentMatches: PageRecord[] = [];
+
+    for (const p of activePages) {
+      const title = (p.title || "").toLowerCase();
+      if (title.includes(trimmedQuery)) {
+        titleMatches.push(p);
+      } else if (
+        extractTextFromJson(p.content).toLowerCase().includes(trimmedQuery)
+      ) {
+        contentMatches.push(p);
+      }
+    }
+
+    return [...titleMatches, ...contentMatches];
+  }, [activePages, trimmedQuery]);
+
+  const selectPageAndReveal = useCallback(
+    (page: PageRecord) => {
+      setExpandedIds((prev) => {
+        const next = new Set(prev);
+        let currentParentId = page.parent_id;
+        const seen = new Set<string>([page.id]);
+        while (currentParentId && !seen.has(currentParentId)) {
+          seen.add(currentParentId);
+          next.add(currentParentId);
+          currentParentId = pageById.get(currentParentId)?.parent_id ?? null;
+        }
+        return next;
+      });
+      setSelectedId(page.id);
+      setShowTrash(false);
+      setMobileTreeOpen(false);
+    },
+    [pageById]
   );
 
   const toggleExpand = (id: string) => {
@@ -633,8 +713,81 @@ export function WorkspaceClient({
         </div>
       </div>
 
+      {/* Search bar */}
+      <div className="relative mb-2">
+        <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[var(--text-muted)]" />
+        <input
+          type="text"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder="Search files..."
+          aria-label="Search files in workspace"
+          className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] pl-8 pr-7 py-1.5 text-xs outline-none focus:border-[var(--text-muted)]"
+        />
+        {searchQuery && (
+          <button
+            type="button"
+            onClick={() => setSearchQuery("")}
+            aria-label="Clear search"
+            className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+          >
+            <X className="h-3 w-3" />
+          </button>
+        )}
+      </div>
+
       <div className="flex-1 overflow-y-auto space-y-0.5 pr-0.5">
-        {tree.length === 0 ? (
+        {trimmedQuery ? (
+          filteredPages.length === 0 ? (
+            <p className="text-xs text-[var(--text-muted)] py-4 text-center">
+              No matching files found.
+            </p>
+          ) : (
+            <div className="space-y-0.5">
+              {filteredPages.map((page) => {
+                const isSelected = page.id === selectedId && !showTrash;
+                const parentPath = getParentPath(page);
+                return (
+                  <button
+                    key={page.id}
+                    type="button"
+                    onClick={() => selectPageAndReveal(page)}
+                    className={`w-full flex items-start gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors cursor-pointer ${
+                      isSelected
+                        ? "bg-[var(--header)] text-[var(--text)] font-medium"
+                        : "text-[var(--text-muted)] hover:bg-[var(--card-muted)] hover:text-[var(--text)]"
+                    }`}
+                  >
+                    {page.kind === "database" ? (
+                      <Table2
+                        className="h-3.5 w-3.5 shrink-0 mt-0.5"
+                        strokeWidth={1.7}
+                      />
+                    ) : (
+                      <FileText
+                        className="h-3.5 w-3.5 shrink-0 mt-0.5"
+                        strokeWidth={1.7}
+                      />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate">
+                        {page.title ||
+                          (page.kind === "database"
+                            ? "Untitled Database"
+                            : "Untitled")}
+                      </p>
+                      {parentPath && (
+                        <p className="text-[10px] text-[var(--text-muted)] truncate">
+                          {parentPath}
+                        </p>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )
+        ) : tree.length === 0 ? (
           <p className="text-xs text-[var(--text-muted)] py-4 text-center">
             No pages yet. Click <strong>New</strong> to create one.
           </p>
