@@ -559,7 +559,7 @@ export function ScheduleClient({
                 {formatReadableDate(anchorDate)}
                 {anchorDate === today && (
                   <span className="ml-2 rounded-full bg-[var(--header)] px-2 py-0.5 text-[11px] font-normal">
-                    Today (Manila)
+                    Today (Cebu)
                   </span>
                 )}
               </>
@@ -835,7 +835,7 @@ export function ScheduleClient({
             <div>
               <h2 className="text-base font-semibold">Birthdays</h2>
               <p className="text-xs text-[var(--text-muted)]">
-                Repeats automatically every year (Asia/Manila).
+                Repeats automatically every year (Cebu time).
               </p>
             </div>
             <button
@@ -1005,7 +1005,7 @@ export function ScheduleClient({
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs text-[var(--text-muted)] mb-1">
-                    Start time (Manila)
+                    Start time (Cebu)
                   </label>
                   <input
                     type="time"

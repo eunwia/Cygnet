@@ -238,7 +238,7 @@ export function HabitsClient({
         <div>
           <h2 className="text-xl font-semibold tracking-tight">Habits</h2>
           <p className="text-xs text-[var(--text-muted)] mt-0.5">
-            Daily check-offs and streaks in Asia/Manila time ({today}).
+            Daily check-offs and streaks in Cebu time ({today}).
           </p>
         </div>
 

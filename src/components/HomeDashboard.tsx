@@ -160,7 +160,7 @@ export function HomeDashboard({
       <section className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-6">
         <h2 className="text-2xl font-semibold tracking-tight">{greeting}</h2>
         <p className="text-sm text-[var(--text-muted)] mt-1">
-          {formatReadableDate(today)} · Asia/Manila
+          {formatReadableDate(today)} · Cebu
         </p>
       </section>
 

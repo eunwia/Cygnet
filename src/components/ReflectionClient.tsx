@@ -309,7 +309,7 @@ export function ReflectionClient({
                 {formatReadableDate(selectedDate)}
                 {selectedDate === today && (
                   <span className="ml-2 rounded-full bg-[var(--header)] px-2 py-0.5 text-[11px] font-normal">
-                    Today (Manila)
+                    Today (Cebu)
                   </span>
                 )}
               </h2>
