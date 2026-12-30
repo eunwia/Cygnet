@@ -30,14 +30,29 @@ export default async function WorkspaceDetailPage({
   }
 
   const supabase = await createClient();
-  const { data: pagesData } = await supabase
+  const { data: initialPagesData, error: pagesError } = await supabase
     .from("pages")
     .select(
-      "id, user_id, workspace_id, parent_id, kind, title, content, db_schema, position, trashed_at, created_at, updated_at"
+      "id, user_id, workspace_id, parent_id, kind, title, content, db_schema, position, is_locked, trashed_at, created_at, updated_at"
     )
     .eq("workspace_id", workspace.id)
     .order("position", { ascending: true })
     .order("created_at", { ascending: true });
+
+  let pagesData = initialPagesData;
+
+  // Fallback if 002_page_lock.sql migration has not been run yet
+  if (pagesError) {
+    const fallback = await supabase
+      .from("pages")
+      .select(
+        "id, user_id, workspace_id, parent_id, kind, title, content, db_schema, position, trashed_at, created_at, updated_at"
+      )
+      .eq("workspace_id", workspace.id)
+      .order("position", { ascending: true })
+      .order("created_at", { ascending: true });
+    pagesData = fallback.data as typeof pagesData;
+  }
 
   return (
     <AppShell

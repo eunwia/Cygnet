@@ -21,6 +21,10 @@ import {
   removeDraft,
   saveDraft,
 } from "@/lib/drafts";
+import {
+  encryptWithKey,
+  type EncryptedPayload,
+} from "@/lib/page-crypto";
 import type { PageRecord } from "@/lib/types";
 
 const STORAGE_PREFIX = "cygnet-img://";
@@ -37,19 +41,37 @@ function subscribeToDarkMode(callback: () => void) {
 interface PageEditorProps {
   page: PageRecord;
   userId: string;
-  onPageSaved: (pageId: string, title: string, content: unknown[]) => void;
+  onPageSaved: (
+    pageId: string,
+    title: string,
+    content: unknown[] | EncryptedPayload
+  ) => void;
+  decryptedContent?: unknown[];
+  encryptionSession?: { key: CryptoKey; salt: string } | null;
+  headerActions?: React.ReactNode;
 }
 
 type SaveStatus = "saved" | "saving" | "unsaved" | "error";
 
-export function PageEditor({ page, userId, onPageSaved }: PageEditorProps) {
+export function PageEditor({
+  page,
+  userId,
+  onPageSaved,
+  decryptedContent,
+  encryptionSession,
+  headerActions,
+}: PageEditorProps) {
   const dark = useSyncExternalStore(
     subscribeToDarkMode,
     () => document.documentElement.classList.contains("dark"),
     () => false
   );
 
-  const initialDraft = useMemo(() => readDraft(page.id), [page.id]);
+  const isEncrypted = Boolean(encryptionSession);
+  const initialDraft = useMemo(
+    () => (isEncrypted ? null : readDraft(page.id)),
+    [isEncrypted, page.id]
+  );
 
   const [title, setTitle] = useState(initialDraft?.title ?? page.title);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>(
@@ -59,7 +81,10 @@ export function PageEditor({ page, userId, onPageSaved }: PageEditorProps) {
 
   const latestTitleRef = useRef(title);
   const latestContentRef = useRef<unknown[]>(
-    initialDraft?.content ?? (Array.isArray(page.content) ? page.content : [])
+    isEncrypted
+      ? (decryptedContent ?? [])
+      : (initialDraft?.content ??
+          (Array.isArray(page.content) ? page.content : []))
   );
   const dirtyRef = useRef(Boolean(initialDraft));
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -110,12 +135,14 @@ export function PageEditor({ page, userId, onPageSaved }: PageEditorProps) {
   }, []);
 
   const initialBlocks = useMemo(() => {
-    const source = initialDraft?.content ?? page.content;
+    const source = isEncrypted
+      ? decryptedContent
+      : (initialDraft?.content ?? page.content);
     if (Array.isArray(source) && source.length > 0) {
       return source as PartialBlock[];
     }
     return undefined;
-  }, [initialDraft, page.content]);
+  }, [decryptedContent, initialDraft, isEncrypted, page.content]);
 
   const editor = useCreateBlockNote({
     initialContent: initialBlocks,
@@ -138,12 +165,20 @@ export function PageEditor({ page, userId, onPageSaved }: PageEditorProps) {
     }
 
     try {
+      const payloadToSave: unknown[] | EncryptedPayload = encryptionSession
+        ? await encryptWithKey(
+            contentToSave,
+            encryptionSession.key,
+            encryptionSession.salt
+          )
+        : contentToSave;
+
       const supabase = createClient();
       const { error } = await supabase
         .from("pages")
         .update({
           title: titleToSave,
-          content: contentToSave,
+          content: payloadToSave,
         })
         .eq("id", page.id);
 
@@ -156,11 +191,13 @@ export function PageEditor({ page, userId, onPageSaved }: PageEditorProps) {
       }
 
       dirtyRef.current = false;
-      removeDraft(page.id);
+      if (!encryptionSession) {
+        removeDraft(page.id);
+      }
 
       if (isMountedRef.current) {
         setSaveStatus("saved");
-        onPageSaved(page.id, titleToSave, contentToSave);
+        onPageSaved(page.id, titleToSave, payloadToSave);
       }
       return true;
     } catch {
@@ -170,7 +207,7 @@ export function PageEditor({ page, userId, onPageSaved }: PageEditorProps) {
       }
       return false;
     }
-  }, [onPageSaved, page.id]);
+  }, [encryptionSession, onPageSaved, page.id]);
 
   // Register flush handler so logout / inactivity logout can save before clearing drafts
   useEffect(() => {
@@ -186,7 +223,9 @@ export function PageEditor({ page, userId, onPageSaved }: PageEditorProps) {
       latestContentRef.current = nextContent;
       dirtyRef.current = true;
 
-      saveDraft(page.id, nextTitle, nextContent);
+      if (!isEncrypted) {
+        saveDraft(page.id, nextTitle, nextContent);
+      }
 
       setSaveStatus("unsaved");
       setSaveError("");
@@ -196,7 +235,7 @@ export function PageEditor({ page, userId, onPageSaved }: PageEditorProps) {
         void persistNow();
       }, 800);
     },
-    [page.id, persistNow]
+    [isEncrypted, page.id, persistNow]
   );
 
   // Cmd/Ctrl+S immediate save
@@ -229,6 +268,7 @@ export function PageEditor({ page, userId, onPageSaved }: PageEditorProps) {
         />
 
         <div className="flex items-center gap-2 shrink-0 text-xs">
+          {headerActions}
           {saveStatus === "saving" && (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[var(--text-muted)]">
               <Loader2 className="h-3 w-3 animate-spin" />

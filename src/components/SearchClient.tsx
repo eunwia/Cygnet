@@ -10,6 +10,7 @@ import {
   Table2,
 } from "lucide-react";
 import { partitionPages } from "@/lib/pages";
+import { isEncryptedPayload } from "@/lib/page-crypto";
 import { formatReadableDate } from "@/lib/manila-time";
 import type {
   DatabaseRow,
@@ -83,6 +84,14 @@ export function SearchClient({
 
     const matchedPages = activePages
       .map((page) => {
+        const locked = Boolean(page.is_locked) || isEncryptedPayload(page.content);
+        if (locked) {
+          if (!page.title.toLowerCase().includes(q)) return null;
+          return {
+            page,
+            snippet: "🔒 Locked page",
+          };
+        }
         const bodyText = extractTextFromJson(page.content);
         const hay = `${page.title} ${bodyText}`.toLowerCase();
         if (!hay.includes(q)) return null;

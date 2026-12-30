@@ -1,3 +1,5 @@
+import type { EncryptedPayload } from "@/lib/page-crypto";
+
 export interface Workspace {
   id: string;
   user_id: string;
@@ -15,9 +17,10 @@ export interface PageRecord {
   parent_id: string | null;
   kind: "page" | "database";
   title: string;
-  content: unknown[];
+  content: unknown[] | EncryptedPayload;
   db_schema?: DatabaseSchema;
   position: number;
+  is_locked?: boolean;
   trashed_at: string | null;
   created_at: string;
   updated_at: string;

@@ -19,17 +19,26 @@ export default async function SearchPage() {
   }
 
   const supabase = await createClient();
+  let pagesRes = await supabase
+    .from("pages")
+    .select(
+      "id, user_id, workspace_id, parent_id, kind, title, content, position, is_locked, trashed_at, created_at, updated_at"
+    );
+
+  // Fallback if 002_page_lock.sql migration has not been run yet
+  if (pagesRes.error) {
+    pagesRes = (await supabase
+      .from("pages")
+      .select(
+        "id, user_id, workspace_id, parent_id, kind, title, content, position, trashed_at, created_at, updated_at"
+      )) as typeof pagesRes;
+  }
+
   const [
-    { data: pagesData },
     { data: rowsData },
     { data: itemsData },
     { data: reflectionsData },
   ] = await Promise.all([
-    supabase
-      .from("pages")
-      .select(
-        "id, user_id, workspace_id, parent_id, kind, title, content, position, trashed_at, created_at, updated_at"
-      ),
     supabase
       .from("database_rows")
       .select(
@@ -46,6 +55,8 @@ export default async function SearchPage() {
       .select("id, user_id, entry_date, mood, prompt, body, created_at")
       .order("entry_date", { ascending: false }),
   ]);
+
+  const pagesData = pagesRes.data;
 
   return (
     <AppShell

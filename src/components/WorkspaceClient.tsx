@@ -10,18 +10,30 @@ import {
   ChevronDown,
   ChevronRight,
   CornerDownRight,
+  Eye,
+  EyeOff,
   FileText,
   FolderOpen,
   IndentDecrease,
+  Lock,
+  LockOpen,
   Pencil,
   Plus,
   RotateCcw,
   Search,
+  ShieldCheck,
   Table2,
   Trash2,
   X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { removeDraft } from "@/lib/drafts";
+import {
+  createEncryptedSession,
+  isEncryptedPayload,
+  unlockEncryptedPayload,
+  type EncryptedPayload,
+} from "@/lib/page-crypto";
 import {
   buildPageTree,
   partitionPages,
@@ -47,6 +59,10 @@ interface WorkspaceClientProps {
   userId: string;
   initialPages: PageRecord[];
   initialSelectedId?: string;
+}
+
+function isPageLocked(page: PageRecord): boolean {
+  return Boolean(page.is_locked) || isEncryptedPayload(page.content);
 }
 
 function extractTextFromJson(val: unknown): string {
@@ -100,6 +116,26 @@ export function WorkspaceClient({
     useState<PageRecord | null>(null);
   const [deletingPermanent, setDeletingPermanent] = useState(false);
 
+  // Page lock & encryption state (in-memory only, auto-clears on page switch)
+  const [unlockedSession, setUnlockedSession] = useState<{
+    pageId: string;
+    blocks: unknown[];
+    key: CryptoKey;
+    salt: string;
+  } | null>(null);
+  const [unlockPassphrase, setUnlockPassphrase] = useState("");
+  const [showUnlockPassphrase, setShowUnlockPassphrase] = useState(false);
+  const [unlockError, setUnlockError] = useState("");
+  const [unlocking, setUnlocking] = useState(false);
+
+  const [lockModalPage, setLockModalPage] = useState<PageRecord | null>(null);
+  const [lockPassphrase, setLockPassphrase] = useState("");
+  const [lockConfirm, setLockConfirm] = useState("");
+  const [showLockPassphrase, setShowLockPassphrase] = useState(false);
+  const [lockError, setLockError] = useState("");
+  const [locking, setLocking] = useState(false);
+  const [removingLock, setRemovingLock] = useState(false);
+
   const selectedPage = useMemo(
     () => activePages.find((p) => p.id === selectedId) ?? null,
     [activePages, selectedId]
@@ -142,6 +178,7 @@ export function WorkspaceClient({
       if (title.includes(trimmedQuery)) {
         titleMatches.push(p);
       } else if (
+        !isPageLocked(p) &&
         extractTextFromJson(p.content).toLowerCase().includes(trimmedQuery)
       ) {
         contentMatches.push(p);
@@ -165,6 +202,9 @@ export function WorkspaceClient({
         return next;
       });
       setSelectedId(page.id);
+      setUnlockedSession(null);
+      setUnlockPassphrase("");
+      setUnlockError("");
       setShowTrash(false);
       setMobileTreeOpen(false);
     },
@@ -484,13 +524,179 @@ export function WorkspaceClient({
   }
 
   const handlePageSaved = useCallback(
-    (pageId: string, title: string, content: unknown[]) => {
+    (
+      pageId: string,
+      title: string,
+      content: unknown[] | EncryptedPayload
+    ) => {
       setPages((prev) =>
         prev.map((p) => (p.id === pageId ? { ...p, title, content } : p))
       );
     },
     []
   );
+
+  async function handleLockSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!lockModalPage || locking) return;
+    if (lockPassphrase.length < 4) {
+      setLockError("Passphrase must be at least 4 characters.");
+      return;
+    }
+    if (lockPassphrase !== lockConfirm) {
+      setLockError("Passphrases do not match.");
+      return;
+    }
+
+    setLocking(true);
+    setLockError("");
+    try {
+      const blocks = Array.isArray(lockModalPage.content)
+        ? lockModalPage.content
+        : [];
+      const { payload } = await createEncryptedSession(blocks, lockPassphrase);
+
+      const supabase = createClient();
+      const { error: updateError } = await supabase
+        .from("pages")
+        .update({ is_locked: true, content: payload })
+        .eq("id", lockModalPage.id);
+
+      if (updateError) {
+        setLockError(
+          updateError.message ||
+            "Could not lock page. Make sure the 002_page_lock.sql migration has been run."
+        );
+        setLocking(false);
+        return;
+      }
+
+      removeDraft(lockModalPage.id);
+      setPages((prev) =>
+        prev.map((p) =>
+          p.id === lockModalPage.id
+            ? { ...p, is_locked: true, content: payload }
+            : p
+        )
+      );
+      setUnlockedSession(null);
+      setLockModalPage(null);
+      setLockPassphrase("");
+      setLockConfirm("");
+    } catch {
+      setLockError("Could not encrypt page in this browser.");
+    } finally {
+      setLocking(false);
+    }
+  }
+
+  async function handleUnlockSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedPage || unlocking) return;
+    if (!unlockPassphrase) {
+      setUnlockError("Enter your passphrase.");
+      return;
+    }
+
+    setUnlocking(true);
+    setUnlockError("");
+    try {
+      if (isEncryptedPayload(selectedPage.content)) {
+        const result = await unlockEncryptedPayload(
+          selectedPage.content,
+          unlockPassphrase
+        );
+        setUnlockedSession({
+          pageId: selectedPage.id,
+          blocks: result.blocks,
+          key: result.key,
+          salt: result.salt,
+        });
+      } else {
+        const blocks = Array.isArray(selectedPage.content)
+          ? selectedPage.content
+          : [];
+        const session = await createEncryptedSession(blocks, unlockPassphrase);
+        const supabase = createClient();
+        await supabase
+          .from("pages")
+          .update({ is_locked: true, content: session.payload })
+          .eq("id", selectedPage.id);
+        setPages((prev) =>
+          prev.map((p) =>
+            p.id === selectedPage.id
+              ? { ...p, is_locked: true, content: session.payload }
+              : p
+          )
+        );
+        setUnlockedSession({
+          pageId: selectedPage.id,
+          blocks,
+          key: session.key,
+          salt: session.salt,
+        });
+      }
+      setUnlockPassphrase("");
+    } catch {
+      setUnlockError("Incorrect passphrase.");
+    } finally {
+      setUnlocking(false);
+    }
+  }
+
+  async function handleRemoveLock() {
+    if (!selectedPage || !unlockedSession || removingLock) return;
+    if (unlockedSession.pageId !== selectedPage.id) return;
+
+    setRemovingLock(true);
+    setError("");
+    try {
+      let plainBlocks = unlockedSession.blocks;
+      if (isEncryptedPayload(selectedPage.content)) {
+        // Decrypt latest saved payload so we don't lose recent edits
+        const ivBytes = Uint8Array.from(atob(selectedPage.content.iv), (c) =>
+          c.charCodeAt(0)
+        );
+        const cipherBytes = Uint8Array.from(
+          atob(selectedPage.content.ciphertext),
+          (c) => c.charCodeAt(0)
+        );
+        const decrypted = await window.crypto.subtle.decrypt(
+          { name: "AES-GCM", iv: ivBytes },
+          unlockedSession.key,
+          cipherBytes
+        );
+        const parsed = JSON.parse(new TextDecoder().decode(decrypted));
+        if (Array.isArray(parsed)) {
+          plainBlocks = parsed;
+        }
+      }
+
+      const supabase = createClient();
+      const { error: updateError } = await supabase
+        .from("pages")
+        .update({ is_locked: false, content: plainBlocks })
+        .eq("id", selectedPage.id);
+
+      if (updateError) {
+        setError(updateError.message || "Could not remove page lock.");
+        return;
+      }
+
+      setPages((prev) =>
+        prev.map((p) =>
+          p.id === selectedPage.id
+            ? { ...p, is_locked: false, content: plainBlocks }
+            : p
+        )
+      );
+      setUnlockedSession(null);
+    } catch {
+      setError("Could not decrypt page to remove lock.");
+    } finally {
+      setRemovingLock(false);
+    }
+  }
 
   const handleDatabaseUpdated = useCallback(
     (pageId: string, title: string, dbSchema: DatabaseSchema) => {
@@ -560,6 +766,9 @@ export function WorkspaceClient({
                 type="button"
                 onClick={() => {
                   setSelectedId(page.id);
+                  setUnlockedSession(null);
+                  setUnlockPassphrase("");
+                  setUnlockError("");
                   setShowTrash(false);
                   setMobileTreeOpen(false);
                 }}
@@ -571,6 +780,12 @@ export function WorkspaceClient({
                   <FileText className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} />
                 )}
                 <span className="truncate text-xs">{page.title || "Untitled"}</span>
+                {isPageLocked(page) && (
+                  <Lock
+                    className="h-3 w-3 shrink-0 text-[var(--text-muted)]"
+                    strokeWidth={1.8}
+                  />
+                )}
               </button>
             )}
 
@@ -770,11 +985,19 @@ export function WorkspaceClient({
                       />
                     )}
                     <div className="min-w-0 flex-1">
-                      <p className="truncate">
-                        {page.title ||
-                          (page.kind === "database"
-                            ? "Untitled Database"
-                            : "Untitled")}
+                      <p className="truncate flex items-center gap-1.5">
+                        <span className="truncate">
+                          {page.title ||
+                            (page.kind === "database"
+                              ? "Untitled Database"
+                              : "Untitled")}
+                        </span>
+                        {isPageLocked(page) && (
+                          <Lock
+                            className="h-3 w-3 shrink-0 text-[var(--text-muted)]"
+                            strokeWidth={1.8}
+                          />
+                        )}
                       </p>
                       {parentPath && (
                         <p className="text-[10px] text-[var(--text-muted)] truncate">
@@ -960,12 +1183,135 @@ export function WorkspaceClient({
                 userId={userId}
                 onDatabaseUpdated={handleDatabaseUpdated}
               />
+            ) : isPageLocked(selectedPage) &&
+              unlockedSession?.pageId !== selectedPage.id ? (
+              <div className="py-14 max-w-sm mx-auto text-center space-y-4">
+                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-[var(--border)] bg-[var(--header)]">
+                  <Lock className="h-5 w-5" strokeWidth={1.7} />
+                </div>
+                <div className="space-y-1">
+                  <h2 className="text-lg font-semibold tracking-tight">
+                    {selectedPage.title || "Untitled"}
+                  </h2>
+                  <p className="text-xs text-[var(--text-muted)]">
+                    This page is encrypted and locked. Enter its passphrase to
+                    view or edit.
+                  </p>
+                </div>
+
+                <form
+                  onSubmit={(e) => void handleUnlockSubmit(e)}
+                  className="space-y-3 text-left"
+                >
+                  <div className="relative">
+                    <input
+                      type={showUnlockPassphrase ? "text" : "password"}
+                      value={unlockPassphrase}
+                      onChange={(e) => {
+                        setUnlockPassphrase(e.target.value);
+                        setUnlockError("");
+                      }}
+                      placeholder="Enter page passphrase"
+                      autoFocus
+                      className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] pl-3.5 pr-9 py-2 text-sm outline-none focus:border-[var(--text-muted)]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowUnlockPassphrase((prev) => !prev)}
+                      aria-label={
+                        showUnlockPassphrase
+                          ? "Hide passphrase"
+                          : "Show passphrase"
+                      }
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+                    >
+                      {showUnlockPassphrase ? (
+                        <EyeOff className="h-4 w-4" />
+                      ) : (
+                        <Eye className="h-4 w-4" />
+                      )}
+                    </button>
+                  </div>
+
+                  {unlockError && (
+                    <p className="text-xs text-[var(--danger)]">{unlockError}</p>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={unlocking}
+                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] text-[var(--accent-text)] px-4 py-2 text-xs font-medium hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                  >
+                    <LockOpen className="h-3.5 w-3.5" />
+                    {unlocking ? "Decrypting..." : "Unlock page"}
+                  </button>
+                </form>
+              </div>
             ) : (
               <PageEditor
-                key={selectedPage.id}
+                key={`${selectedPage.id}-${
+                  unlockedSession?.pageId === selectedPage.id
+                    ? "unlocked"
+                    : "plain"
+                }`}
                 page={selectedPage}
                 userId={userId}
                 onPageSaved={handlePageSaved}
+                decryptedContent={
+                  unlockedSession?.pageId === selectedPage.id
+                    ? unlockedSession.blocks
+                    : undefined
+                }
+                encryptionSession={
+                  unlockedSession?.pageId === selectedPage.id
+                    ? { key: unlockedSession.key, salt: unlockedSession.salt }
+                    : null
+                }
+                headerActions={
+                  isPageLocked(selectedPage) ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUnlockedSession(null);
+                          setUnlockPassphrase("");
+                          setUnlockError("");
+                        }}
+                        className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--card-muted)] transition-colors cursor-pointer"
+                        title="Lock page now"
+                      >
+                        <Lock className="h-3 w-3" />
+                        Lock
+                      </button>
+                      <button
+                        type="button"
+                        disabled={removingLock}
+                        onClick={() => void handleRemoveLock()}
+                        className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--card-muted)] disabled:opacity-50 transition-colors cursor-pointer"
+                        title="Permanently remove encryption lock from this page"
+                      >
+                        <LockOpen className="h-3 w-3" />
+                        {removingLock ? "Removing..." : "Remove lock"}
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLockPassphrase("");
+                        setLockConfirm("");
+                        setLockError("");
+                        setShowLockPassphrase(false);
+                        setLockModalPage(selectedPage);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--card-muted)] transition-colors cursor-pointer"
+                      title="Encrypt and lock this page with a passphrase"
+                    >
+                      <Lock className="h-3 w-3" />
+                      Lock page
+                    </button>
+                  )
+                }
               />
             )
           ) : (
@@ -990,6 +1336,108 @@ export function WorkspaceClient({
           )}
         </section>
       </div>
+
+      {/* Lock Page Modal */}
+      {lockModalPage && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 bg-black/35 backdrop-blur-[1px]"
+            onClick={() => setLockModalPage(null)}
+            aria-hidden="true"
+          />
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="relative z-10 w-full max-w-sm rounded-2xl border border-[var(--border)] bg-[var(--card)] p-6 shadow-xl space-y-4"
+          >
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--header)] shrink-0">
+                <ShieldCheck className="h-4 w-4" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-base font-semibold truncate">
+                  Lock &ldquo;{lockModalPage.title || "Untitled"}&rdquo;
+                </h3>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Client-side AES-256 encryption
+                </p>
+              </div>
+            </div>
+
+            <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+              This page&apos;s contents will be encrypted in your browser before
+              saving. If you forget this passphrase, the contents cannot be
+              recovered.
+            </p>
+
+            <form
+              onSubmit={(e) => void handleLockSubmit(e)}
+              className="space-y-3"
+            >
+              <div className="relative">
+                <input
+                  type={showLockPassphrase ? "text" : "password"}
+                  value={lockPassphrase}
+                  onChange={(e) => {
+                    setLockPassphrase(e.target.value);
+                    setLockError("");
+                  }}
+                  placeholder="Passphrase (min 4 characters)"
+                  autoFocus
+                  className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] pl-3.5 pr-9 py-2 text-sm outline-none focus:border-[var(--text-muted)]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowLockPassphrase((prev) => !prev)}
+                  aria-label={
+                    showLockPassphrase ? "Hide passphrase" : "Show passphrase"
+                  }
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+                >
+                  {showLockPassphrase ? (
+                    <EyeOff className="h-4 w-4" />
+                  ) : (
+                    <Eye className="h-4 w-4" />
+                  )}
+                </button>
+              </div>
+
+              <input
+                type={showLockPassphrase ? "text" : "password"}
+                value={lockConfirm}
+                onChange={(e) => {
+                  setLockConfirm(e.target.value);
+                  setLockError("");
+                }}
+                placeholder="Confirm passphrase"
+                className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2 text-sm outline-none focus:border-[var(--text-muted)]"
+              />
+
+              {lockError && (
+                <p className="text-xs text-[var(--danger)]">{lockError}</p>
+              )}
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setLockModalPage(null)}
+                  className="rounded-xl border border-[var(--border)] px-4 py-2 text-xs hover:bg-[var(--card-muted)] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={locking}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] text-[var(--accent-text)] px-4 py-2 text-xs font-medium hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                >
+                  <Lock className="h-3.5 w-3.5" />
+                  {locking ? "Encrypting..." : "Encrypt & Lock"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Permanent Delete Confirmation Modal */}
       {permanentDeletePage && (
